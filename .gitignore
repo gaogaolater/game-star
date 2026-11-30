@@ -1,0 +1,40 @@
+# Build output and local signing keys
+/build/
+*.apk
+*.apk.idsig
+*.aab
+*.jks
+*.keystore
+*.class
+*.dex
+
+# Downloaded Libretro cores and generated artwork
+/vendor/arm64-v8a/
+/vendor/artwork/
+
+# Local game files and saves
+/roms/
+*.nes
+*.sfc
+*.smc
+*.gb
+*.gbc
+*.gba
+*.iso
+*.chd
+*.dosz
+*.sav
+*.state
+
+# Local tooling and machine settings
+/AGENTS.md
+__pycache__/
+*.py[cod]
+/.venv/
+/.idea/
+/.vscode/
+/local.properties
+.env
+.env.*
+Thumbs.db
+.DS_Store

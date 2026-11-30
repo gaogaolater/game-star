@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="skin_jade" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#C1EF99</item>
+        <item name="android:windowBackground">#111917</item>
+        <item name="android:colorBackgroundFloating">#19251F</item>
+    </style>
+    <style name="skin_mushroom" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFD16E</item>
+        <item name="android:windowBackground">#201516</item>
+        <item name="android:colorBackgroundFloating">#2D1B1E</item>
+    </style>
+    <style name="skin_arcade" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#83EADD</item>
+        <item name="android:windowBackground">#101823</item>
+        <item name="android:colorBackgroundFloating">#172334</item>
+    </style>
+    <style name="skin_pocket" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#553982</item>
+        <item name="android:windowBackground">#E7E8E5</item>
+        <item name="android:colorBackgroundFloating">#F5F5F1</item>
+    </style>
+</resources>
