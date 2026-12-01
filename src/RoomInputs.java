@@ -8,10 +8,17 @@ import java.net.ProtocolException;
 /** Accessed only by the room's network thread. */
 final class RoomInputs {
     static final long WARMING_UP = -1L;
-    private static final int DELAY = 2;
+    private final int delay;
     // A peer can be a full input window ahead when the connection breaks.
-    private final int[] history = new int[2 * (DELAY + 1)];
+    private final int[] history;
     private long sent, consumed;
+
+    RoomInputs() { this(2); }
+
+    RoomInputs(int delay) {
+        this.delay = delay;
+        history = new int[2 * (delay + 1)];
+    }
 
     long queue(int local) {
         long seq = sent++;
@@ -38,7 +45,7 @@ final class RoomInputs {
         return receive(seq, remote);
     }
 
-    boolean canReceive() { return sent - consumed > DELAY; }
+    boolean canReceive() { return sent - consumed > delay; }
 
     long receive(long seq, int remote) throws ProtocolException {
         if (seq != consumed || (remote & ~(LinkRoom.PAUSED | 0xffff)) != 0)

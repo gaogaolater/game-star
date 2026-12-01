@@ -112,7 +112,9 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         boolean host=onlineRequested?LinkRoom.HOST.equals(getIntent().getStringExtra("room")):room.host;
         if(!host)showStatus("正在加入房间…");
         OnlineRoom serverRoom=onlineRequested
-            ?new OnlineRoom(host,getIntent().getStringExtra("serverUrl"),message->appendChat("对方："+message)):null;
+            ?new OnlineRoom(host,getIntent().getStringExtra("serverUrl"),
+                getIntent().getIntExtra(OnlineRoom.INPUT_TIMEOUT_EXTRA,OnlineRoom.DEFAULT_INPUT_TIMEOUT_MS),
+                message->appendChat("对方："+message),this::roomStatus):null;
         onlineRoom=serverRoom;
         if(closing){if(serverRoom!=null)serverRoom.close();return;}
         Runnable connection=()->{
@@ -171,7 +173,7 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         content.setGravity(Gravity.CENTER);
         content.setPadding(dp(16),dp(6),dp(16),dp(6));
         try{
-            String payload=onlineRoom!=null?RoomCode.onlineInvitation(onlineRoom.endpoint,target,game)
+            String payload=onlineRoom!=null?RoomCode.onlineInvitation(onlineRoom.endpoint,target,game,onlineRoom.inputTimeoutMs)
                     :RoomCode.invitation(room,target,false);
             ImageView inviteImage=new ImageView(this);
             int size=Math.min(dp(256),Math.max(dp(132),getResources().getDisplayMetrics().heightPixels-dp(188)));

@@ -16,7 +16,7 @@ import org.json.JSONObject;
 final class RoomCode {
     final boolean bluetooth,sync,online;
     final String target,platform,id,file,key,matchId;
-    final int code;
+    final int code,inputTimeoutMs;
 
     private RoomCode(JSONObject value) throws JSONException {
         int version=value.getInt("v");
@@ -32,6 +32,10 @@ final class RoomCode {
         sync=version==2&&value.getBoolean("sync");
         matchId=version==3?value.getString("match"):null;
         code=version<3?value.getInt("code"):0;
+        Object timeout=online?value.opt(OnlineRoom.INPUT_TIMEOUT_EXTRA):null;
+        if(timeout!=null&&(!(timeout instanceof Integer)||!OnlineRoom.validInputTimeout((Integer)timeout)))
+            throw new JSONException("Invalid input timeout");
+        inputTimeoutMs=timeout==null?OnlineRoom.DEFAULT_INPUT_TIMEOUT_MS:(Integer)timeout;
         if(target.isEmpty()||target.length()>248
             ||(version<3&&(code<100000||code>999999))
             ||(!bluetooth&&!online&&(!method.equals("wifi")||LinkRoom.ipv4(target)==null))
@@ -52,10 +56,11 @@ final class RoomCode {
             .put("target",target).put("code",room.roomCode()).put("key",room.roomKey()).put("sync",sync).toString();
     }
 
-    static String onlineInvitation(String endpoint,String match,JSONObject game) throws JSONException {
+    static String onlineInvitation(String endpoint,String match,JSONObject game,int inputTimeoutMs) throws JSONException {
         return new JSONObject().put("type","game4-room").put("v",3).put("method","colyseus")
             .put("target",endpoint).put("match",match).put("platform",game.optString("platform"))
-            .put("id",game.optString("id")).put("file",game.optString("file")).toString();
+            .put("id",game.optString("id")).put("file",game.optString("file"))
+            .put(OnlineRoom.INPUT_TIMEOUT_EXTRA,inputTimeoutMs).toString();
     }
 
     static Bitmap qr(String value,int size){

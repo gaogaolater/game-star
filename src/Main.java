@@ -409,21 +409,38 @@ public final class Main extends Activity {
             }).setNegativeButton("取消",null).show();
     }
     void createOnlineRoom(JSONObject game){
+        LinearLayout fields=box(true);pad(fields,24,8);
         EditText endpoint=new EditText(this);
         endpoint.setSingleLine(true);
         endpoint.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         endpoint.setHint("http://电脑局域网地址:2567");
         endpoint.setText(prefs.getString("colyseusUrl",""));
+        fields.addView(endpoint,-1,-2);
+        EditText timeout=new EditText(this);
+        timeout.setId(View.generateViewId());
+        timeout.setSingleLine(true);
+        timeout.setInputType(InputType.TYPE_CLASS_NUMBER);
+        timeout.setText(Integer.toString(prefs.getInt(OnlineRoom.INPUT_TIMEOUT_EXTRA,OnlineRoom.DEFAULT_INPUT_TIMEOUT_MS)));
+        TextView timeoutLabel=text("输入超时（毫秒）",14,skin.text,false);
+        timeoutLabel.setLabelFor(timeout.getId());
+        fields.addView(timeoutLabel,-1,-2);
+        fields.addView(timeout,-1,-2);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("服务器地址")
             .setMessage("输入 Colyseus 服务器地址。两台设备同在局域网时，请使用服务器的局域网地址。")
-            .setView(endpoint).setPositiveButton("创建",null).setNegativeButton("取消",null).create();
+            .setView(fields).setPositiveButton("创建",null).setNegativeButton("取消",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String url=endpoint.getText().toString().trim();
-            if(!url.matches("https?://[^\\s]+")){endpoint.setError("请输入 http:// 或 https:// 开头的服务器地址");return;}
-            prefs.edit().putString("colyseusUrl",url).apply();
+            if(!OnlineRoom.validEndpoint(url)){endpoint.setError("请输入有效的 http:// 或 https:// 服务器地址");return;}
+            int millis;
+            try{millis=Integer.parseInt(timeout.getText().toString());}catch(NumberFormatException e){millis=0;}
+            if(!OnlineRoom.validInputTimeout(millis)){
+                timeout.setError("请输入 "+OnlineRoom.MIN_INPUT_TIMEOUT_MS+" 到 "+OnlineRoom.MAX_INPUT_TIMEOUT_MS+" 毫秒");
+                return;
+            }
+            prefs.edit().putString("colyseusUrl",url).putInt(OnlineRoom.INPUT_TIMEOUT_EXTRA,millis).apply();
             dialog.dismiss();
             Intent intent=new Intent(this,Player.class).putExtra("game",game.toString()).putExtra("online",true)
-                .putExtra("serverUrl",url).putExtra("room",LinkRoom.HOST);
+                .putExtra("serverUrl",url).putExtra("room",LinkRoom.HOST).putExtra(OnlineRoom.INPUT_TIMEOUT_EXTRA,millis);
             launchPlayer(game,intent);
         }));
         dialog.show();
@@ -560,7 +577,8 @@ public final class Main extends Activity {
                     if(game==null){toast("服务器房间中的游戏不在本机游戏库中");return;}
                     prefs.edit().putString("colyseusUrl",invite.target).apply();
                     Intent intent=new Intent(this,Player.class).putExtra("game",game.toString()).putExtra("online",true)
-                        .putExtra("serverUrl",invite.target).putExtra("matchId",invite.matchId).putExtra("room",LinkRoom.JOIN);
+                        .putExtra("serverUrl",invite.target).putExtra("matchId",invite.matchId).putExtra("room",LinkRoom.JOIN)
+                        .putExtra(OnlineRoom.INPUT_TIMEOUT_EXTRA,invite.inputTimeoutMs);
                     launchPlayer(game,intent);
                     return;
                 }

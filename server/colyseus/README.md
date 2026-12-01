@@ -26,6 +26,10 @@ docker compose up --build -d
 
 Android 客户端使用入口地址发起建房和加入请求。入口可以负载均衡到任意节点，各节点的公开地址分别指向对应的游戏进程。运行中的房间保存在托管进程内。进程退出后，该房间的玩家需要重新建房。
 
+## 输入转发
+
+房间没有 Schema 状态。Colyseus 每 250 毫秒更新一次房间计时器，手柄输入和聊天在收到后立即转发。两端模拟器按相同帧号消费双方的输入。新版 Android 客户端预留四帧输入缓冲，在 60 FPS 下比旧版多约 33 毫秒输入延迟，用来吸收短时抖动。[Colyseus Netcode](https://docs.colyseus.io/netcode)
+
 ## 验证
 
 `npm test` 启动临时服务器，用官方 SDK 验证双人房间。设置 `GAME4_TEST_REDIS_URL` 指向专用 Redis 或 Valkey 实例，可同时验证跨节点加入。

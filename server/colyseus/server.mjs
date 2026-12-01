@@ -11,7 +11,8 @@ const HASH = /^[a-f0-9]{64}$/;
 class Game4Room extends Room {
   maxClients = 2;
   maxMessagesPerSecond = 512;
-  patchRate = null;
+  // This room has no Schema state. Tick the room clock at 4 Hz while inputs relay immediately.
+  patchRate = 250;
   finished = false;
   started = false;
   sequences = new Map();

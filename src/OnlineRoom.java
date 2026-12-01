@@ -23,25 +23,35 @@ final class OnlineRoom implements Closeable {
     // Colyseus 0.18 uses a one-byte opcode and a fixint for these room message types.
     private static final byte JOIN_ROOM = 10, ERROR = 11, LEAVE_ROOM = 12, ROOM_DATA_BYTES = 17;
     private static final byte INPUT = 1, CHAT = 2, READY = 4, PEER_LEFT = 5;
-    private static final int TIMEOUT_MS = 10000;
+    static final int DEFAULT_INPUT_TIMEOUT_MS = 5000, MIN_INPUT_TIMEOUT_MS = 1000, MAX_INPUT_TIMEOUT_MS = 60000;
+    static final String INPUT_TIMEOUT_EXTRA = "inputTimeoutMs";
+    private static final int CONNECT_TIMEOUT_MS = 10000, STALL_NOTICE_MS = 250, INPUT_DELAY_FRAMES = 4;
     private static final byte[] END = new byte[0];
     final boolean host;
     final String endpoint;
+    final int inputTimeoutMs;
     private final Consumer<String> chat;
+    private final Consumer<String> status;
     private final ArrayBlockingQueue<byte[]> inputs = new ArrayBlockingQueue<>(64);
     private final CountDownLatch joined = new CountDownLatch(1);
     private final CountDownLatch peerReady = new CountDownLatch(1);
     private final ExecutorService network = Executors.newSingleThreadExecutor(r -> new Thread(r, "Game4 online room"));
-    private final RoomInputs inputWindow = new RoomInputs();
+    private final RoomInputs inputWindow = new RoomInputs(INPUT_DELAY_FRAMES);
     private WebSocketClient socket;
     private HttpURLConnection request;
     private volatile IOException failure;
     private volatile boolean closed;
 
-    OnlineRoom(boolean host, String endpoint, Consumer<String> chat) {
+    OnlineRoom(boolean host, String endpoint, int inputTimeoutMs, Consumer<String> chat, Consumer<String> status) {
         this.host = host;
         this.endpoint = endpoint;
+        this.inputTimeoutMs = inputTimeoutMs;
         this.chat = chat;
+        this.status = status;
+    }
+
+    static boolean validInputTimeout(int millis) {
+        return millis >= MIN_INPUT_TIMEOUT_MS && millis <= MAX_INPUT_TIMEOUT_MS;
     }
 
     void connect(String roomId, String rom, String core, String driver, Consumer<String> created) throws Exception {
@@ -83,8 +93,8 @@ final class OnlineRoom implements Closeable {
             request = http;
         }
         try {
-            http.setConnectTimeout(TIMEOUT_MS);
-            http.setReadTimeout(TIMEOUT_MS);
+            http.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            http.setReadTimeout(CONNECT_TIMEOUT_MS);
             http.setInstanceFollowRedirects(false);
             http.setRequestMethod("POST");
             http.setRequestProperty("Content-Type", "application/json");
@@ -132,7 +142,7 @@ final class OnlineRoom implements Closeable {
     private static boolean validIdentifier(String id) { return id.matches("[A-Za-z0-9_-]{1,128}"); }
 
     private WebSocketClient createSocket(URI uri) {
-        return new WebSocketClient(uri, new org.java_websocket.drafts.Draft_6455(), null, TIMEOUT_MS) {
+        return new WebSocketClient(uri, new org.java_websocket.drafts.Draft_6455(), null, CONNECT_TIMEOUT_MS) {
             @Override public void onOpen(org.java_websocket.handshake.ServerHandshake handshake) {}
             @Override public void onMessage(String message) { fail(new IOException("无效的服务器消息")); }
             @Override public void onMessage(ByteBuffer data) {
@@ -212,11 +222,20 @@ final class OnlineRoom implements Closeable {
         send(INPUT, packet);
         if (!inputWindow.canReceive()) return RoomInputs.WARMING_UP;
         try {
-            byte[] received = inputs.poll(5, TimeUnit.SECONDS);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(inputTimeoutMs);
+            byte[] received = inputs.poll(STALL_NOTICE_MS, TimeUnit.MILLISECONDS);
+            boolean stalled = received == null;
+            if (stalled) {
+                checkAvailable();
+                status.accept("联机延迟，正在等待对方输入…");
+                received = inputs.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            }
             checkAvailable();
-            if (received == null) throw new IOException("等待对方输入超时");
+            if (received == null) throw new IOException("等待对方输入超时（" + inputTimeoutMs + " 毫秒）");
             ByteBuffer data = ByteBuffer.wrap(received);
-            return inputWindow.receive(data.getLong(), data.getInt());
+            long pair = inputWindow.receive(data.getLong(), data.getInt());
+            if (stalled) status.accept("");
+            return pair;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("联机等待已取消", e);
