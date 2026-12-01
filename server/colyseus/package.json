@@ -1,0 +1,15 @@
+{
+  "name": "game4-colyseus",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.mjs", "test": "node --test" },
+  "dependencies": {
+    "@colyseus/core": "0.18.12",
+    "@colyseus/redis-driver": "0.18.x",
+    "@colyseus/redis-presence": "0.18.x",
+    "@colyseus/ws-transport": "0.18.x"
+  },
+  "devDependencies": { "@colyseus/sdk": "0.18.10" }
+}

@@ -68,6 +68,8 @@ def build():
     bt = sdk / "build-tools/36.0.0"
     android = sdk / "platforms/android-36/android.jar"
     zxing = ROOT / "vendor/zxing-core-3.5.4.jar"
+    websocket = ROOT / "vendor/Java-WebSocket-1.6.0.jar"
+    slf4j = ROOT / "vendor/slf4j-api-2.0.17.jar"
     for folder in [ASSETS / "roms", ASSETS / "art", LIB, OUT / "classes", OUT / "dex"]:
         folder.mkdir(exist_ok=True, parents=True)
     catalog = json.loads((args.game4 / "games.json").read_text("utf8"))
@@ -106,14 +108,18 @@ def build():
         ROOT / "native/host.c", "-o", LIB / "libgame4.so", "-landroid", "-laaudio", "-ldl", "-llog")
     for compiled in (OUT/"classes").rglob("*.class"):
         compiled.unlink()
-    classpath = str(android) + os.pathsep + str(zxing)
+    for dex_file in (OUT/"dex").glob("*.dex"):
+        dex_file.unlink()
+    dependencies = (zxing, websocket, slf4j)
+    classpath = os.pathsep.join(str(path) for path in (android, *dependencies))
     run("javac", "-encoding", "UTF-8", "--release", "8", "-classpath", classpath, "-d", OUT/"classes", *sorted((ROOT/"src").glob("*.java")))
     run("jar", "cf", OUT/"app.jar", "-C", OUT/"classes", ".")
-    run(bt/"d8.bat", "--lib", android, "--min-api", "28", "--output", OUT/"dex", OUT/"app.jar", zxing)
+    run(bt/"d8.bat", "--lib", android, "--min-api", "28", "--output", OUT/"dex", OUT/"app.jar", *dependencies)
     packed = OUT/"base.apk"
     run(bt/"aapt.exe", "package", "-f","-0","pack", "-M", ROOT/"AndroidManifest.xml", "-S", ROOT/"res", "-A", ASSETS, "-I", android, "-F", packed)
     with zipfile.ZipFile(packed, "a") as z:
-        z.write(OUT/"dex/classes.dex", "classes.dex", zipfile.ZIP_DEFLATED)
+        for dex_file in sorted((OUT/"dex").glob("classes*.dex")):
+            z.write(dex_file, dex_file.name, zipfile.ZIP_DEFLATED)
         for lib in LIB.glob("*.so"):
             z.write(lib, "lib/arm64-v8a/" + lib.name, zipfile.ZIP_DEFLATED)
     aligned = OUT/"aligned.apk"

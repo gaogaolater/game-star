@@ -1,0 +1,26 @@
+services:
+  redis:
+    image: valkey/valkey:8-alpine
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+  node-a:
+    build: .
+    environment:
+      REDIS_URL: redis://redis:6379
+      PUBLIC_ADDRESS: "${PUBLIC_HOST:?Set PUBLIC_HOST to the computer LAN IP}:2567"
+    ports: ["2567:2567"]
+    depends_on:
+      redis:
+        condition: service_healthy
+  node-b:
+    build: .
+    environment:
+      REDIS_URL: redis://redis:6379
+      PUBLIC_ADDRESS: "${PUBLIC_HOST:?Set PUBLIC_HOST to the computer LAN IP}:2568"
+    ports: ["2568:2567"]
+    depends_on:
+      redis:
+        condition: service_healthy

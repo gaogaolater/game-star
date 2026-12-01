@@ -40,9 +40,13 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
     // Settings and Player share the :player process. The library never opens these preferences.
     static Player current;
     static SharedPreferences corePrefs;
-    static String savedOption(String key){return current!=null&&current.room!=null?null:corePrefs.getString(key,null);}
+    static String savedOption(String key){return current!=null&&(current.room!=null||current.onlineRequested)?null:corePrefs.getString(key,null);}
     FrameLayout layout; SurfaceView screen; Pad controls; TextView status;
     LinkRoom room;
+    volatile OnlineRoom onlineRoom;
+    boolean onlineRequested;
+    final StringBuilder chatHistory=new StringBuilder();
+    TextView chatOutput;
     File roomDirectory;
     boolean peerPaused;
     volatile boolean ready,foreground,menu,hasSurface,closing;
@@ -66,14 +70,15 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         try{game=new JSONObject(getIntent().getStringExtra("game"));id=game.getString("id");platform=game.getString("platform");}catch(Exception e){finish();return;}
         core=Library.CORES[Library.position(platform)];
         String role=getIntent().getStringExtra("room");
+        onlineRequested=getIntent().getBooleanExtra("online",false);
         if(LinkRoom.supports(platform)&&(LinkRoom.HOST.equals(role)||LinkRoom.JOIN.equals(role))){
             BluetoothAdapter adapter=null;
-            if(getIntent().getBooleanExtra("bluetooth",false)){
+            if(!onlineRequested&&getIntent().getBooleanExtra("bluetooth",false)){
                 BluetoothManager manager=getSystemService(BluetoothManager.class);
                 adapter=manager==null?null:manager.getAdapter();
                 if(adapter==null){Toast.makeText(this,"此设备不支持蓝牙",Toast.LENGTH_SHORT).show();finish();return;}
             }
-            room=new LinkRoom(LinkRoom.HOST.equals(role),LinkRoom.ipv4(getIntent().getStringExtra("roomAddress")),
+            if(!onlineRequested)room=new LinkRoom(LinkRoom.HOST.equals(role),LinkRoom.ipv4(getIntent().getStringExtra("roomAddress")),
                 adapter,getIntent().getStringExtra("roomDevice"),getIntent().getIntExtra("roomCode",0),
                 getIntent().getStringExtra("roomKey"));
         }
@@ -89,13 +94,13 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
             try{
                 File file=Library.prepare(this,game);
                 File library=new File(getApplicationInfo().nativeLibraryDir,"lib"+core+".so");
-                if(room!=null)roomDirectory=Files.createTempDirectory(getCacheDir().toPath(),"lan-").toFile();
+                if(room!=null||onlineRequested)roomDirectory=Files.createTempDirectory(getCacheDir().toPath(),"lan-").toFile();
                 File sys=roomDirectory!=null?roomDirectory:new File(getFilesDir(),"system");sys.mkdirs();
                 File saves=new File(getFilesDir(),"saves");saves.mkdirs();
                 if(closing)return;
-                String err=start(library.getAbsolutePath(),file.getAbsolutePath(),sys.getAbsolutePath(),new File(saves,id).getAbsolutePath(),room!=null);
+                String err=start(library.getAbsolutePath(),file.getAbsolutePath(),sys.getAbsolutePath(),new File(saves,id).getAbsolutePath(),room!=null||onlineRequested);
                 if(err!=null)throw new Exception(err);
-                if(room==null)startFrames();
+                if(room==null&&!onlineRequested)startFrames();
                 else {
                     suspend(true);
                     openRoom(file,library);
@@ -104,21 +109,34 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         });
     }
     void openRoom(File file,File library){
-        if(!room.host)showStatus("正在加入房间…");
-        room.run(()->{
+        boolean host=onlineRequested?LinkRoom.HOST.equals(getIntent().getStringExtra("room")):room.host;
+        if(!host)showStatus("正在加入房间…");
+        OnlineRoom serverRoom=onlineRequested
+            ?new OnlineRoom(host,getIntent().getStringExtra("serverUrl"),message->appendChat("对方："+message)):null;
+        onlineRoom=serverRoom;
+        if(closing){if(serverRoom!=null)serverRoom.close();return;}
+        Runnable connection=()->{
             try {
                 String driver=platform.equals("arcade")?file.getName().toLowerCase(Locale.ROOT):"";
                 byte[] hash=LinkRoom.fingerprint(file);
-                GameTransfer.Offer offer=room.host?GameTransfer.Offer.from(game,file,hash):null;
-                room.connect(this,hash,LinkRoom.fingerprint(library),driver,
-                    (target,details)->runOnUiThread(()->showInvite(target,details)),this::roomStatus,offer,file);
+                if(serverRoom!=null){
+                    serverRoom.connect(getIntent().getStringExtra("matchId"),GameTransfer.hex(hash),
+                        GameTransfer.hex(LinkRoom.fingerprint(library)),driver,
+                        match->runOnUiThread(()->{if(!closing)showOnlineInvite(match);}));
+                }else{
+                    GameTransfer.Offer offer=room.host?GameTransfer.Offer.from(game,file,hash):null;
+                    room.connect(this,hash,LinkRoom.fingerprint(library),driver,
+                        (target,details)->runOnUiThread(()->showInvite(target,details)),this::roomStatus,offer,file);
+                }
                 worker.post(()->{if(!closing)startFrames();});
-            } catch(IOException e) {
-                roomFailed(e,false);
             } catch(SecurityException e) {
                 roomFailed(new IOException("蓝牙联机需要「附近设备」权限",e),false);
+            } catch(Exception e) {
+                roomFailed(e instanceof IOException?(IOException)e:new IOException(e.getMessage(),e),false);
             }
-        });
+        };
+        if(room!=null)room.run(connection);
+        else serverRoom.run(connection);
     }
     void roomStatus(String message){
         worker.post(()->{
@@ -153,7 +171,8 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         content.setGravity(Gravity.CENTER);
         content.setPadding(dp(16),dp(6),dp(16),dp(6));
         try{
-            String payload=RoomCode.invitation(room,target,false);
+            String payload=onlineRoom!=null?RoomCode.onlineInvitation(onlineRoom.endpoint,target,game)
+                    :RoomCode.invitation(room,target,false);
             ImageView inviteImage=new ImageView(this);
             int size=Math.min(dp(256),Math.max(dp(132),getResources().getDisplayMetrics().heightPixels-dp(188)));
             inviteImage.setImageBitmap(RoomCode.qr(payload,size));
@@ -179,6 +198,54 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
             .setView(content).setNegativeButton("取消房间",(d,i)->leave()).setCancelable(false).create();
         inviteDialog.show();
     }
+    void showOnlineInvite(String match){
+        showInvite(match,"服务器 "+onlineRoom.endpoint+"\n扫码加入后双方开始游戏");
+    }
+    void appendChat(String message){
+        runOnUiThread(()->{
+            if(chatHistory.length()>8000)chatHistory.delete(0,chatHistory.length()-6000);
+            chatHistory.append(message).append('\n');
+            if(chatOutput!=null)chatOutput.setText(chatHistory.toString());
+        });
+    }
+    void openChat(){
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int padding=dp(16);
+        content.setPadding(padding,dp(8),padding,dp(4));
+        ScrollView history=new ScrollView(this);
+        chatOutput=new TextView(this);
+        chatOutput.setTextColor(skin.text);
+        chatOutput.setTextSize(14);
+        chatOutput.setText(chatHistory.toString());
+        history.addView(chatOutput,new ScrollView.LayoutParams(-1,-2));
+        content.addView(history,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout sendRow=new LinearLayout(this);
+        sendRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText entry=new EditText(this);
+        entry.setSingleLine(true);
+        entry.setHint("输入消息");
+        sendRow.addView(entry,new LinearLayout.LayoutParams(0,-2,1));
+        Button send=new Button(this);
+        send.setText("发送");
+        sendRow.addView(send,new LinearLayout.LayoutParams(-2,-2));
+        content.addView(sendRow);
+        AlertDialog chatDialog=new AlertDialog.Builder(this).setTitle("房间聊天").setView(content)
+            .setNegativeButton("关闭",null).create();
+        send.setOnClickListener(v->{
+            String message=entry.getText().toString().trim();
+            if(message.isEmpty())return;
+            try{
+                onlineRoom.sendChat(message);
+                appendChat("我："+message);
+                entry.setText("");
+            }catch(IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_SHORT).show();}
+        });
+        chatDialog.setOnDismissListener(d->{chatOutput=null;if(dialog==chatDialog){dialog=null;menu=false;worker.post(this::schedule);}});
+        dialog=chatDialog;
+        menu=true;
+        chatDialog.show();
+    }
     void startFrames(){
         double hz=rate();
         period=(long)(1e9/(hz>=10&&hz<=240?hz:60));
@@ -191,14 +258,15 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
             layout.requestLayout();controls.invalidate();
         });
         showStatus("");
-        if(room==null)schedule();
+        if(room==null&&onlineRoom==null)schedule();
         else {
             next=measured=System.nanoTime();
             worker.post(tick);
         }
     }
     void roomFailed(IOException error,boolean playing){
-        room.close();
+        if(room!=null)room.close();
+        if(onlineRoom!=null)onlineRoom.close();
         worker.post(()->{
             if(closing)return;
             ready=false;
@@ -243,13 +311,13 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
     }
     boolean active(){return ready&&foreground&&hasSurface&&!menu&&!closing;}
     final Runnable tick=new Runnable(){public void run(){
-        if(room!=null){
+        if(room!=null||onlineRoom!=null){
             if(!ready||closing)return;
             int mask=takeInput();
             int local=active()?mask:LinkRoom.PAUSED;
-            room.run(()->{
+            Runnable exchange=()->{
                 try {
-                    long inputs=room.exchange(local);
+                    long inputs=room!=null?room.exchange(local):onlineRoom.exchange(local);
                     worker.post(()->{
                         if(!ready||closing)return;
                         if(inputs==RoomInputs.WARMING_UP)nextTick();
@@ -258,7 +326,8 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
                 } catch(IOException e) {
                     roomFailed(e,true);
                 }
-            });
+            };
+            if(room!=null)room.run(exchange);else onlineRoom.run(exchange);
             return;
         }
         if(!active()){schedule();return;}
@@ -273,7 +342,8 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
             showStatus(peerPaused?"对方已暂停":"");
         }
         setPaused(((local|remote)&LinkRoom.PAUSED)!=0);
-        if(!paused)drawFrame(room.host?local:remote,room.host?remote:local);
+        boolean host=onlineRoom!=null?onlineRoom.host:room.host;
+        if(!paused)drawFrame(host?local:remote,host?remote:local);
         nextTick();
     }
     void drawFrame(int first,int second){
@@ -294,7 +364,7 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         suspend(value);paused=value;
         if(!paused){measured=System.nanoTime();frames=0;}
     }
-    void schedule(){if(room!=null)return;worker.removeCallbacks(tick);if(!ready)return;
+    void schedule(){if(room!=null||onlineRoom!=null)return;worker.removeCallbacks(tick);if(!ready)return;
         setPaused(!active());
         if(!paused){measured=next=System.nanoTime();frames=0;worker.post(tick);}}
     public void surfaceCreated(SurfaceHolder h){Surface s=h.getSurface();worker.post(()->{surface(s);hasSurface=true;schedule();});}
@@ -310,7 +380,7 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
     protected void onPause(){foreground=false;clearInput();if(worker!=null)worker.post(this::schedule);super.onPause();}
     void clearInput(){padMask=keyMask=stickMask=0;inputMask(0);if(controls!=null){controls.touches.clear();controls.invalidate();}}
     void updateInput(){inputMask(padMask|keyMask|stickMask);controls.invalidate();}
-    void leave(){if(closing)return;closing=true;clearInput();if(room!=null)room.close();worker.post(()->{
+    void leave(){if(closing)return;closing=true;clearInput();if(room!=null)room.close();if(onlineRoom!=null)onlineRoom.close();worker.post(()->{
         worker.removeCallbacks(tick);stop();
         if(roomDirectory!=null)deleteRoomDirectory(roomDirectory);
         runOnUiThread(this::finish);
@@ -323,13 +393,18 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
         }
         directory.delete();
     }
-    protected void onDestroy(){if(current==this)current=null;if(room!=null)room.close();super.onDestroy();if(engine!=null){engine.quitSafely();android.os.Process.killProcess(android.os.Process.myPid());}}
+    protected void onDestroy(){if(current==this)current=null;if(room!=null)room.close();if(onlineRoom!=null)onlineRoom.close();super.onDestroy();if(engine!=null){engine.quitSafely();android.os.Process.killProcess(android.os.Process.myPid());}}
     public void onBackPressed(){pauseMenu();}
     void pauseMenu(){if(menu||closing)return;menu=true;clearInput();worker.post(this::schedule);
-        if(room!=null){
-            String title=game.optString("title")+" · "+(room.host?"1P":"2P");
-            String[] choices={ready?"继续游戏":"继续等待","退出房间"};
-            showMenu(new AlertDialog.Builder(this).setTitle(title).setItems(choices,(d,i)->{if(i==1)leave();}).create());
+        if(room!=null||onlineRoom!=null){
+            boolean host=onlineRoom!=null?onlineRoom.host:room.host;
+            String title=game.optString("title")+" · "+(host?"1P":"2P");
+            String[] choices=onlineRoom!=null?new String[]{ready?"继续游戏":"继续等待","聊天","退出房间"}
+                    :new String[]{ready?"继续游戏":"继续等待","退出房间"};
+            showMenu(new AlertDialog.Builder(this).setTitle(title).setItems(choices,(d,i)->{
+                if(onlineRoom!=null&&i==1)openChat();
+                else if(i==choices.length-1)leave();
+            }).create());
             return;
         }
         String[] choices=ready?new String[]{"继续游戏","模拟器设置","保存进度","读取进度","返回游戏库"}:new String[]{"继续载入","返回游戏库"};

@@ -32,9 +32,15 @@ final class RoomInputs {
     }
 
     long receive(DataInputStream in) throws IOException {
-        if (sent - consumed <= DELAY) return WARMING_UP;
+        if (!canReceive()) return WARMING_UP;
         long seq = in.readLong();
         int remote = in.readInt();
+        return receive(seq, remote);
+    }
+
+    boolean canReceive() { return sent - consumed > DELAY; }
+
+    long receive(long seq, int remote) throws ProtocolException {
         if (seq != consumed || (remote & ~(LinkRoom.PAUSED | 0xffff)) != 0)
             throw new ProtocolException("联机数据不同步");
         long pair = ((long)history[index(seq)] << 32) | remote;

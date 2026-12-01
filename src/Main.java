@@ -399,13 +399,34 @@ public final class Main extends Activity {
     void chooseRoom(JSONObject g){
         if(!LinkRoom.supports(g.optString("platform"))){chooseSync(g);return;}
         new AlertDialog.Builder(this).setTitle(g.optString("title")+" · 联机")
-            .setItems(new String[]{"Wi‑Fi 创建房间（1P）","蓝牙创建房间（1P）","扫码加入房间（2P）","同步游戏"},(dialog,choice)->{
+            .setItems(new String[]{"服务器创建房间","Wi‑Fi 创建房间（1P）","蓝牙创建房间（1P）","扫码加入房间（2P）","同步游戏"},(dialog,choice)->{
                 Intent intent=new Intent(this,Player.class).putExtra("game",g.toString());
-                if(choice==0)launchPlayer(g,intent.putExtra("room",LinkRoom.HOST));
-                else if(choice==1)bluetoothRoom(g,true,false,null);
-                else if(choice==2)scanRoom();
+                if(choice==0)createOnlineRoom(g);
+                else if(choice==1)launchPlayer(g,intent.putExtra("room",LinkRoom.HOST));
+                else if(choice==2)bluetoothRoom(g,true,false,null);
+                else if(choice==3)scanRoom();
                 else chooseSync(g);
             }).setNegativeButton("取消",null).show();
+    }
+    void createOnlineRoom(JSONObject game){
+        EditText endpoint=new EditText(this);
+        endpoint.setSingleLine(true);
+        endpoint.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        endpoint.setHint("http://电脑局域网地址:2567");
+        endpoint.setText(prefs.getString("colyseusUrl",""));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("服务器地址")
+            .setMessage("输入 Colyseus 服务器地址。两台设备同在局域网时，请使用服务器的局域网地址。")
+            .setView(endpoint).setPositiveButton("创建",null).setNegativeButton("取消",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String url=endpoint.getText().toString().trim();
+            if(!url.matches("https?://[^\\s]+")){endpoint.setError("请输入 http:// 或 https:// 开头的服务器地址");return;}
+            prefs.edit().putString("colyseusUrl",url).apply();
+            dialog.dismiss();
+            Intent intent=new Intent(this,Player.class).putExtra("game",game.toString()).putExtra("online",true)
+                .putExtra("serverUrl",url).putExtra("room",LinkRoom.HOST);
+            launchPlayer(game,intent);
+        }));
+        dialog.show();
     }
     void scanRoom(){startActivityForResult(new Intent(this,QrScanner.class),QR_SCAN);}
     void chooseSync(JSONObject game){
@@ -529,6 +550,20 @@ public final class Main extends Activity {
             try{
                 String payload=data.getStringExtra("invite");
                 RoomCode invite=RoomCode.parse(payload);
+                if(invite.online){
+                    JSONObject game=null;
+                    for(JSONObject candidate:games)if(invite.platform.equals(candidate.optString("platform"))
+                            &&invite.file.equals(candidate.optString("file"))){
+                        game=candidate;
+                        if(invite.id.equals(candidate.optString("id")))break;
+                    }
+                    if(game==null){toast("服务器房间中的游戏不在本机游戏库中");return;}
+                    prefs.edit().putString("colyseusUrl",invite.target).apply();
+                    Intent intent=new Intent(this,Player.class).putExtra("game",game.toString()).putExtra("online",true)
+                        .putExtra("serverUrl",invite.target).putExtra("matchId",invite.matchId).putExtra("room",LinkRoom.JOIN);
+                    launchPlayer(game,intent);
+                    return;
+                }
                 if(invite.key!=null){
                     if(invite.bluetooth)bluetoothRoom(null,false,invite.sync,payload);
                     else openGameSync(null,payload,null);

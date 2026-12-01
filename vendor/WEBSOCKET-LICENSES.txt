@@ -1,0 +1,3 @@
+Java-WebSocket 1.6.0 is available under the MIT License.
+SLF4J API 2.0.17 is available under the MIT License.
+See Java-WebSocket-LICENSE.txt and SLF4J-LICENSE.txt for the license texts.

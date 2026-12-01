@@ -135,18 +135,34 @@ public final class QrScanner extends Activity implements SurfaceHolder.Callback,
             try{
                 int edge=Math.min(size.width,size.height);
                 int left=(size.width-edge)/2,top=(size.height-edge)/2;
-                PlanarYUVLuminanceSource luminance=new PlanarYUVLuminanceSource(
-                    frame,size.width,size.height,left,top,edge,edge,false);
                 Map<DecodeHintType,Object> hints=new EnumMap<>(DecodeHintType.class);
                 hints.put(DecodeHintType.POSSIBLE_FORMATS,EnumSet.of(com.google.zxing.BarcodeFormat.QR_CODE));
                 hints.put(DecodeHintType.TRY_HARDER,Boolean.TRUE);
                 MultiFormatReader reader=new MultiFormatReader();
                 reader.setHints(hints);
-                Result found=reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(luminance)));
-                RoomCode.parse(found.getText());
+                Result found=null;
+                PlanarYUVLuminanceSource centered=new PlanarYUVLuminanceSource(
+                    frame,size.width,size.height,left,top,edge,edge,false);
+                try{found=reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(centered)));}
+                catch(NotFoundException ignored){
+                    reader.reset();
+                    PlanarYUVLuminanceSource full=new PlanarYUVLuminanceSource(
+                        frame,size.width,size.height,0,0,size.width,size.height,false);
+                    try{found=reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(full)));}
+                    catch(NotFoundException alsoIgnored){
+                        reader.reset();
+                        found=reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(full.rotateCounterClockwise())));
+                    }
+                }
+                final Result decoded=found;
+                try{RoomCode.parse(decoded.getText());}
+                catch(Exception invalidInvite){
+                    runOnUiThread(()->status.setText("识别到二维码，但不是有效的 Game4 邀请码"));
+                    return;
+                }
                 runOnUiThread(()->{
                     if(closed||isFinishing())return;
-                    setResult(RESULT_OK,getIntent().putExtra("invite",found.getText()));
+                    setResult(RESULT_OK,getIntent().putExtra("invite",decoded.getText()));
                     finish();
                 });
             }catch(NotFoundException ignored){

@@ -14,24 +14,29 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 final class RoomCode {
-    final boolean bluetooth,sync;
-    final String target,platform,id,file,key;
+    final boolean bluetooth,sync,online;
+    final String target,platform,id,file,key,matchId;
     final int code;
 
     private RoomCode(JSONObject value) throws JSONException {
         int version=value.getInt("v");
-        if(!value.getString("type").equals("game4-room")||(version!=1&&version!=2))throw new JSONException("Invalid invite");
+        if(!value.getString("type").equals("game4-room")||(version!=1&&version!=2&&version!=3))throw new JSONException("Invalid invite");
         String method=value.getString("method");
         bluetooth=method.equals("bluetooth");
+        online=version==3&&method.equals("colyseus");
         target=value.getString("target");
         platform=value.optString("platform");
         id=value.optString("id");
         file=value.optString("file");
         key=version==2?value.getString("key"):null;
         sync=version==2&&value.getBoolean("sync");
-        code=value.getInt("code");
-        if(code<100000||code>999999||target.isEmpty()||target.length()>248
-            ||(!bluetooth&&(!method.equals("wifi")||LinkRoom.ipv4(target)==null))
+        matchId=version==3?value.getString("match"):null;
+        code=version<3?value.getInt("code"):0;
+        if(target.isEmpty()||target.length()>248
+            ||(version<3&&(code<100000||code>999999))
+            ||(!bluetooth&&!online&&(!method.equals("wifi")||LinkRoom.ipv4(target)==null))
+            ||(version==3&&(!online||!OnlineRoom.validEndpoint(target)||!OnlineRoom.validRoomId(matchId)
+                ||!LinkRoom.supports(platform)||id.isEmpty()||id.length()>64||file.isEmpty()||file.length()>255))
             ||(version==2&&!key.matches("[0-9a-f]{32}"))
             ||(version==1&&(!LinkRoom.supports(platform)||id.isEmpty()||id.length()>64||file.isEmpty()||file.length()>255)))
             throw new JSONException("Invalid invite");
@@ -45,6 +50,12 @@ final class RoomCode {
     static String invitation(LinkRoom room,String target,boolean sync) throws JSONException {
         return new JSONObject().put("type","game4-room").put("v",2).put("method",room.usesBluetooth()?"bluetooth":"wifi")
             .put("target",target).put("code",room.roomCode()).put("key",room.roomKey()).put("sync",sync).toString();
+    }
+
+    static String onlineInvitation(String endpoint,String match,JSONObject game) throws JSONException {
+        return new JSONObject().put("type","game4-room").put("v",3).put("method","colyseus")
+            .put("target",endpoint).put("match",match).put("platform",game.optString("platform"))
+            .put("id",game.optString("id")).put("file",game.optString("file")).toString();
     }
 
     static Bitmap qr(String value,int size){
