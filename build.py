@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
 ASSETS = OUT / "assets"
 LIB = OUT / "lib/arm64-v8a"
+SYSTEM_FILES = ROOT / "vendor/system"
 CORES = ["fceumm", "snes9x", "genesis_plus_gx", "mgba", "gambatte", "fbneo", "pcsx_rearmed","dosbox_pure"]
 # Source folder, original filename, display name, optional cached gameplay image.
 PICKS = [
@@ -118,6 +119,10 @@ def build():
     packed = OUT/"base.apk"
     run(bt/"aapt.exe", "package", "-f","-0","pack", "-M", ROOT/"AndroidManifest.xml", "-S", ROOT/"res", "-A", ASSETS, "-I", android, "-F", packed)
     with zipfile.ZipFile(packed, "a") as z:
+        for core in CORES:
+            for file in sorted((SYSTEM_FILES / core).glob("*")):
+                if file.is_file():
+                    z.write(file, f"assets/system/{core}/{file.name}", zipfile.ZIP_DEFLATED)
         for dex_file in sorted((OUT/"dex").glob("classes*.dex")):
             z.write(dex_file, dex_file.name, zipfile.ZIP_DEFLATED)
         for lib in LIB.glob("*.so"):

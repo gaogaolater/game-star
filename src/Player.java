@@ -96,8 +96,7 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
                 File library=new File(getApplicationInfo().nativeLibraryDir,"lib"+core+".so");
                 if(room!=null||onlineRequested)roomDirectory=Files.createTempDirectory(getCacheDir().toPath(),"lan-").toFile();
                 File coreSaves=roomDirectory!=null?roomDirectory:new File(getFilesDir(),"system");
-                File sys=Library.coreSystemDirectory(this,core);
-                if(!sys.mkdirs()&&!sys.isDirectory())throw new IOException("无法创建核心系统目录");
+                File sys=Library.prepareCoreSystem(this,core);
                 File content=file;
                 if(platform.equals("arcade")&&Library.arcadeArchive(file.getName())){
                     arcadeDirectory=Files.createTempDirectory(getCacheDir().toPath(),"arcade-").toFile();

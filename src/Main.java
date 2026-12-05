@@ -22,6 +22,8 @@ import org.json.*;
 public final class Main extends Activity {
     static final int IMPORT_ROM=10, BLUETOOTH_PERMISSION=11, BLUETOOTH_ENABLE=12, BLUETOOTH_VISIBLE=13, QR_SCAN=14;
     static final int IMPORT_SYSTEM_FILE=30;
+    static final int MAX_SEARCH_HISTORY=20;
+    static final String SEARCH_HISTORY_KEY="searchHistory";
     JSONObject bluetoothGame;
     boolean bluetoothHost, bluetoothSync;
     String bluetoothInvite;
@@ -32,6 +34,13 @@ public final class Main extends Activity {
     Artwork artwork;
     SharedPreferences prefs;
     LinearLayout filters,tabs;
+    LinearLayout searchHistoryPanel;
+    SearchHistoryChips searchHistoryChips;
+    TextView clearSearchHistory;
+    LinearLayout searchBox;
+    TextView clearSearchButton;
+    FrameLayout listArea;
+    View libraryDivider;
     CategoryPager pager;
     EditText search; TextView backToTop;
     HorizontalScrollView strip;
@@ -109,17 +118,46 @@ public final class Main extends Activity {
                 ()->startActivity(skin.applyTo(new Intent(this,EmulatorSettings.class))));
         search=new EditText(this);search.setSingleLine();search.setTextColor(skin.text);search.setHintTextColor(skin.muted);
         search.setTextSize(15);search.setHint("输入游戏名称或 ROM 文件名");search.setText(searchText);
-        search.setBackground(outlined(skin.raised,8,skin.border));pad(search,14,4);
+        search.setBackgroundColor(Color.TRANSPARENT);pad(search,16,4);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((view,actionId,event)->{
+            recordSearchHistory(search.getText().toString());
+            ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(search.getWindowToken(),0);
+            return true;
+        });
+        searchBox=box(false);searchBox.setBackground(outlined(skin.surface,10,skin.accent));
+        LinearLayout.LayoutParams searchInputParams=new LinearLayout.LayoutParams(0,-1,1);
+        searchBox.addView(search,searchInputParams);
+        clearSearchButton=text("×",24,skin.muted,false);clearSearchButton.setGravity(Gravity.CENTER);
+        clearSearchButton.setContentDescription("清空搜索词");clearSearchButton.setTooltipText("清空搜索词");
+        clearSearchButton.setBackground(skin.ripple(null,d(20)));
+        clearSearchBoxButtonVisibility();
+        clearSearchButton.setOnClickListener(v->{search.setText("");search.requestFocus();});
+        searchBox.addView(clearSearchButton,d(44),-1);
         LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,d(46));
-        searchParams.setMargins(d(16),d(8),d(16),0);root.addView(search,searchParams);
-        search.setVisibility(searching?View.VISIBLE:View.GONE);
+        searchParams.setMargins(d(16),d(8),d(16),0);root.addView(searchBox,searchParams);
+        searchBox.setVisibility(searching?View.VISIBLE:View.GONE);
+        searchHistoryPanel=box(true);searchHistoryPanel.setGravity(Gravity.TOP);
+        searchHistoryPanel.setPadding(d(20),d(22),d(20),d(12));
+        searchHistoryPanel.setOnClickListener(v->closeSearch());
+        LinearLayout historyHeading=box(false);searchHistoryPanel.addView(historyHeading,-1,d(42));
+        TextView historyTitle=text("搜索历史",20,skin.text,true);fill(historyHeading,historyTitle);
+        clearSearchHistory=text("清空",14,skin.muted,false);clearSearchHistory.setGravity(Gravity.CENTER);
+        clearSearchHistory.setContentDescription("清空搜索历史");
+        clearSearchHistory.setPadding(d(12),0,0,0);historyHeading.addView(clearSearchHistory,-2,-1);
+        clearSearchHistory.setOnClickListener(v->clearSearchHistory());
+        searchHistoryChips=new SearchHistoryChips();
+        searchHistoryPanel.addView(searchHistoryChips,new LinearLayout.LayoutParams(-1,-2));
+        root.addView(searchHistoryPanel,new LinearLayout.LayoutParams(-1,0,1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void afterTextChanged(Editable e){}public void onTextChanged(CharSequence s,int a,int b,int c){
             String next=s.toString().trim().toLowerCase(Locale.ROOT);
-            if(!next.equals(query)){pager.clearPages();searchPositions.clear();query=next;refresh();}
+            clearSearchBoxButtonVisibility();
+            if(!next.equals(query)){pager.clearPages();searchPositions.clear();query=next;refresh();updateSearchLayout();}
         }});
         strip=new HorizontalScrollView(this);strip.setHorizontalScrollBarEnabled(false);
         root.addView(strip,-1,d(58));filters=box(false);pad(filters,16,0);strip.addView(filters);
-        FrameLayout listArea=new FrameLayout(this);root.addView(listArea,new LinearLayout.LayoutParams(-1,0,1));
+        listArea=new FrameLayout(this);root.addView(listArea,new LinearLayout.LayoutParams(-1,0,1));
         pager=new CategoryPager(this,categories.size(),GamePage::new,this::pageSelected);
         listArea.addView(pager,-1,-1);
         backToTop=button("↑","回到顶部",this::scrollToTop);
@@ -127,19 +165,137 @@ public final class Main extends Activity {
         backToTop.setElevation(d(5));backToTop.setVisibility(View.INVISIBLE);
         FrameLayout.LayoutParams floating=new FrameLayout.LayoutParams(d(48),d(48),Gravity.BOTTOM|Gravity.RIGHT);
         floating.rightMargin=d(16);floating.bottomMargin=d(16);listArea.addView(backToTop,floating);
-        View divider=new View(this);divider.setBackgroundColor(skin.border);root.addView(divider,-1,d(1));
+        libraryDivider=new View(this);libraryDivider.setBackgroundColor(skin.border);root.addView(libraryDivider,-1,d(1));
         tabs=box(false);pad(tabs,10,5);tabs.setBackgroundColor(skin.surface);root.addView(tabs,-1,d(56));
         buildNavigation();refresh();
+        updateSearchLayout();
         strip.post(()->centerFilter(filters.getChildAt(Library.position(platform)+1),false));
     }
     void toggleSearch(){
+        if(searchBox.getVisibility()==View.VISIBLE){
+            closeSearch();
+            return;
+        }
+        searchBox.setVisibility(View.VISIBLE);
+        search.requestFocus();
+        updateSearchLayout();
+        EditText input=search;
+        input.post(()->{
+            if(input.isShown()&&input.hasFocus())getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+    void closeSearch(){
+        recordSearchHistory(search.getText().toString());
         android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
-        if(search.getVisibility()==View.VISIBLE){
-            keyboard.hideSoftInputFromWindow(search.getWindowToken(),0);
-            search.setVisibility(View.GONE);search.setText("");
-        }else{
-            search.setVisibility(View.VISIBLE);search.requestFocus();
-            keyboard.showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        keyboard.hideSoftInputFromWindow(search.getWindowToken(),0);
+        searchBox.setVisibility(View.GONE);search.setText("");search.clearFocus();
+        updateSearchLayout();
+    }
+    @Override public void onBackPressed(){
+        if(searchBox.getVisibility()==View.VISIBLE)closeSearch();
+        else super.onBackPressed();
+    }
+    void updateSearchLayout(){
+        if(searchHistoryPanel==null)return;
+        boolean searchVisible=searchBox.getVisibility()==View.VISIBLE;
+        boolean showHistory=searchVisible&&query.isEmpty();
+        searchHistoryPanel.setVisibility(showHistory?View.VISIBLE:View.GONE);
+        strip.setVisibility(showHistory?View.GONE:View.VISIBLE);
+        listArea.setVisibility(showHistory?View.GONE:View.VISIBLE);
+        libraryDivider.setVisibility(searchVisible?View.GONE:View.VISIBLE);
+        tabs.setVisibility(searchVisible?View.GONE:View.VISIBLE);
+        if(showHistory)renderSearchHistory();
+    }
+    void clearSearchBoxButtonVisibility(){
+        if(clearSearchButton!=null)clearSearchButton.setVisibility(search.length()==0?View.GONE:View.VISIBLE);
+    }
+    void renderSearchHistory(){
+        searchHistoryChips.removeAllViews();
+        ArrayList<String> history=searchHistory();
+        clearSearchHistory.setVisibility(history.isEmpty()?View.GONE:View.VISIBLE);
+        for(String term:history){
+            TextView chip=text(term,15,skin.text,false);chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setPadding(d(14),d(8),d(14),d(8));chip.setBackground(shape(skin.raised,18));
+            chip.setOnClickListener(v->{
+                search.setText(term);search.setSelection(search.length());
+                ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(search.getWindowToken(),0);
+            });
+            ViewGroup.MarginLayoutParams chipParams=new ViewGroup.MarginLayoutParams(-2,-2);
+            chipParams.setMargins(0,d(5),d(8),d(5));searchHistoryChips.addView(chip,chipParams);
+        }
+        if(history.isEmpty()){
+            TextView empty=text("搜索过的游戏会显示在这里",14,skin.muted,false);
+            empty.setPadding(0,d(10),0,d(10));searchHistoryChips.addView(empty);
+        }
+    }
+    void clearSearchHistory(){
+        prefs.edit().remove(SEARCH_HISTORY_KEY).apply();
+        renderSearchHistory();
+    }
+    ArrayList<String> searchHistory(){
+        ArrayList<String> history=new ArrayList<>();
+        try{
+            JSONArray saved=new JSONArray(prefs.getString(SEARCH_HISTORY_KEY,"[]"));
+            for(int i=0;i<saved.length()&&history.size()<MAX_SEARCH_HISTORY;i++){
+                String term=saved.optString(i).trim();
+                if(!term.isEmpty()&&!history.contains(term))history.add(term);
+            }
+        }catch(JSONException ignored){}
+        return history;
+    }
+    void recordSearchHistory(String value){
+        String term=value.trim();
+        if(term.isEmpty())return;
+        ArrayList<String> history=searchHistory();
+        for(int i=history.size()-1;i>=0;i--)if(history.get(i).equalsIgnoreCase(term))history.remove(i);
+        history.add(0,term);
+        while(history.size()>MAX_SEARCH_HISTORY)history.remove(history.size()-1);
+        JSONArray saved=new JSONArray();
+        for(String item:history)saved.put(item);
+        prefs.edit().putString(SEARCH_HISTORY_KEY,saved.toString()).apply();
+        renderSearchHistory();
+    }
+    final class SearchHistoryChips extends ViewGroup {
+        SearchHistoryChips(){super(Main.this);}
+        @Override protected ViewGroup.LayoutParams generateDefaultLayoutParams(){
+            return new MarginLayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT);
+        }
+        @Override public ViewGroup.LayoutParams generateLayoutParams(android.util.AttributeSet attrs){
+            return new MarginLayoutParams(getContext(),attrs);
+        }
+        @Override protected ViewGroup.LayoutParams generateLayoutParams(ViewGroup.LayoutParams params){
+            return new MarginLayoutParams(params);
+        }
+        @Override protected boolean checkLayoutParams(ViewGroup.LayoutParams params){return params instanceof MarginLayoutParams;}
+        @Override protected void onMeasure(int widthMeasureSpec,int heightMeasureSpec){
+            int width=MeasureSpec.getSize(widthMeasureSpec),available=width-getPaddingLeft()-getPaddingRight();
+            int x=0,rowHeight=0,totalHeight=getPaddingTop()+getPaddingBottom();
+            for(int i=0;i<getChildCount();i++){
+                View child=getChildAt(i);if(child.getVisibility()==GONE)continue;
+                MarginLayoutParams lp=(MarginLayoutParams)child.getLayoutParams();
+                measureChild(child,widthMeasureSpec,heightMeasureSpec);
+                int childWidth=child.getMeasuredWidth()+lp.leftMargin+lp.rightMargin;
+                int childHeight=child.getMeasuredHeight()+lp.topMargin+lp.bottomMargin;
+                if(x>0&&x+childWidth>available){totalHeight+=rowHeight;x=0;rowHeight=0;}
+                x+=childWidth;rowHeight=Math.max(rowHeight,childHeight);
+            }
+            setMeasuredDimension(resolveSize(width,widthMeasureSpec),resolveSize(totalHeight+rowHeight,heightMeasureSpec));
+        }
+        @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+            int available=right-left-getPaddingLeft()-getPaddingRight(),x=getPaddingLeft(),y=getPaddingTop(),rowHeight=0;
+            for(int i=0;i<getChildCount();i++){
+                View child=getChildAt(i);if(child.getVisibility()==GONE)continue;
+                MarginLayoutParams lp=(MarginLayoutParams)child.getLayoutParams();
+                int childWidth=child.getMeasuredWidth()+lp.leftMargin+lp.rightMargin;
+                int childHeight=child.getMeasuredHeight()+lp.topMargin+lp.bottomMargin;
+                if(x>getPaddingLeft()&&x-getPaddingLeft()+childWidth>available){y+=rowHeight;x=getPaddingLeft();rowHeight=0;}
+                int childLeft=x+lp.leftMargin,childTop=y+lp.topMargin;
+                child.layout(childLeft,childTop,childLeft+child.getMeasuredWidth(),childTop+child.getMeasuredHeight());
+                x+=childWidth;rowHeight=Math.max(rowHeight,childHeight);
+            }
         }
     }
     void chooseSkin(){
@@ -169,7 +325,7 @@ public final class Main extends Activity {
                 if(choice==skin)return;
                 pager.clearPages();
                 skin=choice;skin.save(this);skin.applyTheme(this);
-                buildLibrary(search.getVisibility()==View.VISIBLE,search.getText().toString());
+                buildLibrary(searchBox.getVisibility()==View.VISIBLE,search.getText().toString());
             });
         }
         dialog.show();
@@ -254,6 +410,19 @@ public final class Main extends Activity {
                 public void onScroll(AbsListView v,int first,int count,int total){
                     if(pager.current()==GamePage.this)updateArrow();
                 }
+            });
+            final float[] touchStart=new float[2];
+            setOnTouchListener((view,event)->{
+                if(searchBox.getVisibility()!=View.VISIBLE||query.isEmpty())return false;
+                if(event.getAction()==MotionEvent.ACTION_DOWN){
+                    touchStart[0]=event.getX();touchStart[1]=event.getY();
+                }else if(event.getAction()==MotionEvent.ACTION_UP){
+                    float dx=event.getX()-touchStart[0],dy=event.getY()-touchStart[1];
+                    int slop=android.view.ViewConfiguration.get(Main.this).getScaledTouchSlop();
+                    if(dx*dx+dy*dy<slop*slop&&pointToPosition((int)event.getX(),(int)event.getY())==INVALID_POSITION)
+                        closeSearch();
+                }
+                return false;
             });
         }
         @Override protected void onDetachedFromWindow(){
@@ -627,8 +796,7 @@ public final class Main extends Activity {
             String core=Library.CORES[systemPlatform];
             new Thread(()->{
                 try {
-                    File target=new File(Library.coreSystemDirectory(this,core),name);
-                    Library.atomicCopy(getContentResolver().openInputStream(uri),target);
+                    Library.importCoreSystemFile(this,core,name,uri);
                     runOnUiThread(()->toast("已导入系统文件 "+name));
                 } catch(IOException|SecurityException e){runOnUiThread(()->toast("导入失败："+e.getMessage()));}
             }).start();

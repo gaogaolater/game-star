@@ -16,7 +16,7 @@ Android 9 及以上的 ARM64 模拟器。安装 `Game4-Android.apk` 即可打开
 
 卡带支持单个镜像及单游戏 ZIP。街机 ZIP 保留原文件名，内置《1942》使用独立 ROM 集。PlayStation 支持单文件镜像；不同游戏和 ROM 版本的兼容性取决于核心。导入时可确认平台。导入的游戏及存档位于应用私有目录。
 
-需要 BIOS 时，点「+」→「核心系统文件（BIOS）」并选择对应平台。例如 `neogeo.zip` 选择「街机」。分包 ROM 的配套压缩包按普通街机游戏导入，保留原文件名。FBNeo 会查找已导入和同步的街机包，并在启动画面报告缺失或不匹配的文件。
+APK 随附的 BIOS 会在启动游戏时自动就位。额外的 BIOS 可通过「+」→「核心系统文件（BIOS）」导入到对应平台。分包 ROM 的配套压缩包按普通街机游戏导入，保留原文件名。FBNeo 会查找已导入和同步的街机包，并在启动画面报告缺失或不匹配的文件。
 
 ## 双人联机
 
@@ -37,6 +37,8 @@ Android 9 及以上的 ARM64 模拟器。安装 `Game4-Android.apk` 即可打开
 本机使用 Windows、Python 3.12、JDK 21、Android SDK Platform 36、Build Tools 36.0.0 和 NDK r27d。构建脚本从相邻的 game4 项目读取索引和截图，从 ROM 目录选取 12 款内置游戏。首次构建缺失核心时，从 Libretro Buildbot 的 Android ARM64 目录下载。已下载的核心位于 `vendor/arm64-v8a`。
 
 从 GitHub 克隆后，构建前需要准备 game4 的 `games.json` 和 `thumbs/`、本地 ROM、`--pal` 指定的 DOS 版《仙剑奇侠传》目录，以及 `vendor/artwork/thumbs.json` 和 `vendor/artwork/thumbs.pack`。预览图包由 `tools/pack_art.py` 读取本地游戏素材生成，也可以从已有本地构建环境复制。
+
+构建会打包本机 `vendor/system/<核心名>/` 下的系统文件。例如要让 Neo Geo 游戏直接启动，将与当前 FBNeo 核心匹配的 `neogeo.zip` 放到 `vendor/system/fbneo/`。这些本机文件由 Git 忽略。
 
 ```powershell
 $env:ANDROID_NDK_HOME = 'D:/tmp/game4-native-tools/android-ndk-r27d'

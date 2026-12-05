@@ -1,8 +1,10 @@
 package io.game4.pocket;
 
 import android.content.Context;
+import android.net.Uri;
 import android.util.Log;
 import java.io.*;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.zip.*;
@@ -66,8 +68,34 @@ final class Library {
             if(tmp!=null)tmp.delete();
         }
     }
-    static File coreSystemDirectory(Context c,String core) {
-        return new File(c.getFilesDir(),"system/"+core);
+    private static File coreSystemDirectory(Context c,String core) throws IOException {
+        File directory=new File(c.getFilesDir(),"system/"+core);
+        if(!directory.mkdirs()&&!directory.isDirectory())throw new IOException("无法创建核心系统目录");
+        return directory;
+    }
+    // Main and Player run in separate processes, so both writers take the same file lock.
+    static synchronized File prepareCoreSystem(Context c,String core) throws IOException {
+        File directory=coreSystemDirectory(c,core);
+        String assetDirectory="system/"+core;
+        String[] assets=c.getAssets().list(assetDirectory);
+        if(assets==null||assets.length==0)return directory;
+        try(RandomAccessFile lockFile=new RandomAccessFile(new File(directory,".install.lock"),"rw");
+                FileLock ignored=lockFile.getChannel().lock()){
+            for(String name:assets){
+                File target=new File(directory,name);
+                if(!target.isFile())atomicCopy(c.getAssets().open(assetDirectory+"/"+name),target);
+            }
+        }catch(IOException e){
+            throw new IOException("无法准备 "+core+" 的系统文件，请检查设备存储空间后重试。",e);
+        }
+        return directory;
+    }
+    static synchronized void importCoreSystemFile(Context c,String core,String name,Uri uri) throws IOException {
+        File directory=coreSystemDirectory(c,core);
+        try(RandomAccessFile lockFile=new RandomAccessFile(new File(directory,".install.lock"),"rw");
+                FileLock ignored=lockFile.getChannel().lock()){
+            atomicCopy(c.getContentResolver().openInputStream(uri),new File(directory,name));
+        }
     }
     static boolean arcadeArchive(String name) {
         String lowercase=name.toLowerCase(Locale.ROOT);
