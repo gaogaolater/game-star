@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class Player extends Activity implements SurfaceHolder.Callback {
     static {System.loadLibrary("game4");}
-    static native String start(String library,String file,String system,String slot,boolean online);
+    static native String start(String library,String file,String system,String coreSaves,String slot,boolean online);
     static native void surface(Surface s);
     static native float frame(int first,int second);
     static native double rate();
@@ -47,7 +47,7 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
     boolean onlineRequested;
     final StringBuilder chatHistory=new StringBuilder();
     TextView chatOutput;
-    File roomDirectory;
+    File roomDirectory,arcadeDirectory;
     boolean peerPaused;
     volatile boolean ready,foreground,menu,hasSurface,closing;
     long next,period,measured; int frames; float coreRatio=4f/3; int ratioMode;
@@ -95,10 +95,17 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
                 File file=Library.prepare(this,game);
                 File library=new File(getApplicationInfo().nativeLibraryDir,"lib"+core+".so");
                 if(room!=null||onlineRequested)roomDirectory=Files.createTempDirectory(getCacheDir().toPath(),"lan-").toFile();
-                File sys=roomDirectory!=null?roomDirectory:new File(getFilesDir(),"system");sys.mkdirs();
+                File coreSaves=roomDirectory!=null?roomDirectory:new File(getFilesDir(),"system");
+                File sys=Library.coreSystemDirectory(this,core);
+                if(!sys.mkdirs()&&!sys.isDirectory())throw new IOException("无法创建核心系统目录");
+                File content=file;
+                if(platform.equals("arcade")&&Library.arcadeArchive(file.getName())){
+                    arcadeDirectory=Files.createTempDirectory(getCacheDir().toPath(),"arcade-").toFile();
+                    content=Library.linkArcadeArchives(this,file,arcadeDirectory);
+                }
                 File saves=new File(getFilesDir(),"saves");saves.mkdirs();
                 if(closing)return;
-                String err=start(library.getAbsolutePath(),file.getAbsolutePath(),sys.getAbsolutePath(),new File(saves,id).getAbsolutePath(),room!=null||onlineRequested);
+                String err=start(library.getAbsolutePath(),content.getAbsolutePath(),sys.getAbsolutePath(),coreSaves.getAbsolutePath(),new File(saves,id).getAbsolutePath(),room!=null||onlineRequested);
                 if(err!=null)throw new Exception(err);
                 if(room==null&&!onlineRequested)startFrames();
                 else {
@@ -385,6 +392,7 @@ public final class Player extends Activity implements SurfaceHolder.Callback {
     void leave(){if(closing)return;closing=true;clearInput();if(room!=null)room.close();if(onlineRoom!=null)onlineRoom.close();worker.post(()->{
         worker.removeCallbacks(tick);stop();
         if(roomDirectory!=null)deleteRoomDirectory(roomDirectory);
+        if(arcadeDirectory!=null)deleteRoomDirectory(arcadeDirectory);
         runOnUiThread(this::finish);
     });}
     void deleteRoomDirectory(File directory){

@@ -1,7 +1,9 @@
 package io.game4.pocket;
 
 import android.content.Context;
+import android.util.Log;
 import java.io.*;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.zip.*;
 import org.json.*;
@@ -26,7 +28,7 @@ final class Library {
         File[] roots=c.getExternalMediaDirs();
         return roots.length==0 || roots[0]==null ? null : new File(roots[0],"game4");
     }
-    static ArrayList<JSONObject> syncedGames(Context c) throws Exception {
+    static ArrayList<JSONObject> syncedGames(Context c) throws IOException,JSONException {
         ArrayList<JSONObject> games=new ArrayList<>();
         File root=mediaLibrary(c);
         if(root==null)return games;
@@ -53,11 +55,56 @@ final class Library {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
     }
     static void atomicCopy(InputStream input,File target) throws IOException {
-        target.getParentFile().mkdirs();
-        File tmp=File.createTempFile("copy-", ".part",target.getParentFile());
-        try(InputStream in=input; OutputStream out=new FileOutputStream(tmp)){copy(in,out);}
-        catch(IOException e){tmp.delete();throw e;}
-        if(!tmp.renameTo(target)){tmp.delete();throw new IOException("文件保存失败");}
+        if(input==null)throw new IOException("无法读取文件");
+        File tmp=null;
+        try(InputStream in=input){
+            target.getParentFile().mkdirs();
+            tmp=File.createTempFile("copy-", ".part",target.getParentFile());
+            try(OutputStream out=new FileOutputStream(tmp)){copy(in,out);}
+            if(!tmp.renameTo(target))throw new IOException("文件保存失败");
+        }finally{
+            if(tmp!=null)tmp.delete();
+        }
+    }
+    static File coreSystemDirectory(Context c,String core) {
+        return new File(c.getFilesDir(),"system/"+core);
+    }
+    static boolean arcadeArchive(String name) {
+        String lowercase=name.toLowerCase(Locale.ROOT);
+        return lowercase.endsWith(".zip")||lowercase.endsWith(".7z");
+    }
+    static File linkArcadeArchives(Context c,File current,File directory) throws IOException,JSONException {
+        // Keep each archive available under FBNeo's lowercase set name while leaving the library file in place.
+        Set<String> linked=new HashSet<>();
+        File rom=linkArcadeArchive(current,directory,linked);
+        File[] neighbors=current.getParentFile().listFiles((dir,name)->arcadeArchive(name));
+        if(neighbors!=null){
+            Arrays.sort(neighbors);
+            for(File archive:neighbors)if(archive.isFile())linkArcadeArchive(archive,directory,linked);
+        }
+        linkArcadeCatalog(c,localGames(c),directory,linked);
+        ArrayList<JSONObject> synced;
+        try{synced=syncedGames(c);}
+        catch(IOException|JSONException e){
+            Log.w("Game4","Cannot read synced arcade catalog",e);
+            return rom;
+        }
+        linkArcadeCatalog(c,synced,directory,linked);
+        return rom;
+    }
+    private static void linkArcadeCatalog(Context c,List<JSONObject> games,File directory,Set<String> linked) throws IOException,JSONException {
+        for(JSONObject game:games){
+            String name=game.optString("file");
+            if(!game.optString("platform").equals("arcade")||!arcadeArchive(name)||linked.contains(name.toLowerCase(Locale.ROOT)))continue;
+            File archive=rawFile(c,game);
+            if(archive.isFile())linkArcadeArchive(archive,directory,linked);
+        }
+    }
+    private static File linkArcadeArchive(File archive,File directory,Set<String> linked) throws IOException {
+        String name=archive.getName().toLowerCase(Locale.ROOT);
+        File link=new File(directory,name);
+        if(linked.add(name))Files.createSymbolicLink(link.toPath(),archive.toPath());
+        return link;
     }
     private static File gameDirectory(Context c,JSONObject g) throws JSONException {
         return new File(c.getFilesDir(),"games/"+g.getString("id"));

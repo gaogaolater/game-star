@@ -20,7 +20,8 @@ import java.util.*;
 import org.json.*;
 
 public final class Main extends Activity {
-    static final int BLUETOOTH_PERMISSION=11, BLUETOOTH_ENABLE=12, BLUETOOTH_VISIBLE=13, QR_SCAN=14;
+    static final int IMPORT_ROM=10, BLUETOOTH_PERMISSION=11, BLUETOOTH_ENABLE=12, BLUETOOTH_VISIBLE=13, QR_SCAN=14;
+    static final int IMPORT_SYSTEM_FILE=30;
     JSONObject bluetoothGame;
     boolean bluetoothHost, bluetoothSync;
     String bluetoothInvite;
@@ -102,7 +103,7 @@ public final class Main extends Activity {
         fill(bar,brand);
         toolbarButton(bar,"ic_search","搜索游戏",skin.text,this::toggleSearch);
         toolbarButton(bar,"ic_scan","扫码联机或同步游戏",skin.text,this::scanRoom);
-        toolbarButton(bar,"ic_plus","导入 ROM",skin.text,this::pick);
+        toolbarButton(bar,"ic_plus","导入文件",skin.text,this::chooseImport);
         toolbarButton(bar,"ic_palette","主题皮肤",skin.accent,this::chooseSkin);
         toolbarButton(bar,"ic_settings","模拟器设置",skin.text,
                 ()->startActivity(skin.applyTo(new Intent(this,EmulatorSettings.class))));
@@ -561,7 +562,19 @@ public final class Main extends Activity {
         }));
         join.show();
     }
-    void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,10);}
+    void chooseImport(){
+        new AlertDialog.Builder(this).setTitle("导入文件")
+            .setItems(new String[]{"游戏 ROM","核心系统文件（BIOS）"},(dialog,which)->{
+                if(which==0){pick(IMPORT_ROM);return;}
+                new AlertDialog.Builder(this).setTitle("选择模拟器核心")
+                    .setItems(Arrays.copyOf(Library.NAMES,Library.CORES.length),(selection,platform)->pick(IMPORT_SYSTEM_FILE+platform))
+                    .setNegativeButton("取消",null).show();
+            }).setNegativeButton("取消",null).show();
+    }
+    void pick(int request){
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent,request);
+    }
     protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);
         if(req==QR_SCAN&&result==RESULT_OK&&data!=null){
             try{
@@ -603,11 +616,24 @@ public final class Main extends Activity {
             return;
         }
         if(req==BLUETOOTH_ENABLE||req==BLUETOOTH_VISIBLE){bluetoothResult(req,result);return;}
-        if(req!=10||result!=RESULT_OK||data==null||data.getData()==null)return;
+        int systemPlatform=req-IMPORT_SYSTEM_FILE;
+        boolean systemFile=systemPlatform>=0&&systemPlatform<Library.CORES.length;
+        if((req!=IMPORT_ROM&&!systemFile)||result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();String filename=null;
         try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())filename=c.getString(0);}catch(Exception ignored){}
         if(filename==null||filename.isEmpty()||filename.contains("/")||filename.contains("\\")||filename.startsWith(".")){toast("无法读取文件名");return;}
         final String name=filename;
+        if(systemFile){
+            String core=Library.CORES[systemPlatform];
+            new Thread(()->{
+                try {
+                    File target=new File(Library.coreSystemDirectory(this,core),name);
+                    Library.atomicCopy(getContentResolver().openInputStream(uri),target);
+                    runOnUiThread(()->toast("已导入系统文件 "+name));
+                } catch(IOException|SecurityException e){runOnUiThread(()->toast("导入失败："+e.getMessage()));}
+            }).start();
+            return;
+        }
         new Thread(()->{String guess=Library.guess(name), title=name.replaceFirst("\\.[^.]+$","");
             try{JSONArray a=new JSONArray(Library.read(getAssets().open("index.json")));for(int i=0;i<a.length();i++){JSONArray g=a.getJSONArray(i);if(name.equalsIgnoreCase(g.getString(0))){guess=g.getString(1);title=g.getString(2);break;}}}catch(Exception ignored){}
             final int selected=guess==null?-1:Library.position(guess);final String label=title;

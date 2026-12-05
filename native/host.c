@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <stdatomic.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,7 @@ static ANativeWindow *window;
 static AAudioStream *stream;
 static enum retro_pixel_format format;
 static struct retro_system_av_info av;
-static char system_dir[1024], ram_path[1200], game_path[2048];
+static char system_dir[1024], save_dir[1024], ram_path[1200], game_path[2048];
 static bool loaded, initialized, network_game;
 static atomic_uint buttons, pending_presses, head, tail;
 static unsigned polled_buttons, second_buttons;
@@ -91,6 +92,14 @@ static bool register_options(const struct retro_variable *vars) {
 #define DECL(name) static __typeof__(retro_##name) *core_##name;
 API(DECL)
 
+static void core_log(enum retro_log_level level,const char *fmt,...) {
+    if (level < RETRO_LOG_WARN) return;
+    va_list args;
+    va_start(args,fmt);
+    __android_log_vprint(level==RETRO_LOG_ERROR?ANDROID_LOG_ERROR:ANDROID_LOG_WARN,"Game4Core",fmt,args);
+    va_end(args);
+}
+
 static bool environment(unsigned cmd, void *data) {
     switch (cmd) {
     case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
@@ -98,8 +107,10 @@ static bool environment(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
         format = *(enum retro_pixel_format *)data;
         return format == RETRO_PIXEL_FORMAT_RGB565 || format == RETRO_PIXEL_FORMAT_XRGB8888 || format == RETRO_PIXEL_FORMAT_0RGB1555;
-    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
-    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char **)data = system_dir; return true;
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: *(const char **)data = system_dir; return true;
+    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char **)data = save_dir; return true;
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+        ((struct retro_log_callback *)data)->log=core_log; return true;
     case RETRO_ENVIRONMENT_GET_CAN_DUPE: *(bool *)data = true; return true;
     case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: return true;
     case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE: *(int *)data = 3; return true;
@@ -228,13 +239,14 @@ static void copy_string(JNIEnv *e,jstring src,char *dest,size_t n) {
     const char *s=(*e)->GetStringUTFChars(e,src,NULL);
     snprintf(dest,n,"%s",s); (*e)->ReleaseStringUTFChars(e,src,s);
 }
-JNIEXPORT jstring JNICALL JNI(start)(JNIEnv *e,jclass c,jstring lib,jstring file,jstring dir,jstring slot,jboolean online) {
+JNIEXPORT jstring JNICALL JNI(start)(JNIEnv *e,jclass c,jstring lib,jstring file,jstring dir,jstring saves,jstring slot,jboolean online) {
     char libpath[1024], base[1024];
     (*e)->GetJavaVM(e,&vm);
     player_class=(*e)->NewGlobalRef(e,c);
     saved_option=(*e)->GetStaticMethodID(e,c,"savedOption","(Ljava/lang/String;)Ljava/lang/String;");
     copy_string(e,lib,libpath,sizeof(libpath)); copy_string(e,file,game_path,sizeof(game_path));
-    copy_string(e,dir,system_dir,sizeof(system_dir)); copy_string(e,slot,base,sizeof(base));
+    copy_string(e,dir,system_dir,sizeof(system_dir)); copy_string(e,saves,save_dir,sizeof(save_dir));
+    copy_string(e,slot,base,sizeof(base));
     snprintf(ram_path,sizeof(ram_path),"%s.srm",base);
     network_game=online;
     library=dlopen(libpath,RTLD_NOW|RTLD_LOCAL);
